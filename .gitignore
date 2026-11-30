@@ -1,0 +1,28 @@
+node_modules/
+dist/
+.turbo/
+coverage/
+*.tsbuildinfo
+
+# Loglar
+*.log
+
+# Ortam dosyaları: gerçek sırlar asla commitlenmez
+.env
+.env.*
+!.env.example
+infra/.env
+infra/.env.*
+!infra/.env.example
+
+# Editör / işletim sistemi
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Arşivler ve geçici çıktılar
+*.tgz
+*.tar.gz
+test-results/
+playwright-report/

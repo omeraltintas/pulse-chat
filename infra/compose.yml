@@ -1,0 +1,155 @@
+name: chat
+
+x-gateway-base: &gateway-base
+  image: chat-gateway:${GIT_SHA:-dev}
+  depends_on:
+    postgres:
+      condition: service_healthy
+    migrate:
+      condition: service_completed_successfully
+    redis:
+      condition: service_healthy
+  restart: unless-stopped
+  healthcheck:
+    test:
+      [
+        "CMD",
+        "node",
+        "-e",
+        "fetch('http://127.0.0.1:3001/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+      ]
+    interval: 10s
+    timeout: 3s
+    retries: 6
+    start_period: 5s
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+x-gateway-env: &gateway-env
+  PORT: "3001"
+  GIT_SHA: ${GIT_SHA:-dev}
+  PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://192.168.56.10:8080}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  DATABASE_URL: postgres://${POSTGRES_USER:-chat}:${POSTGRES_PASSWORD:-chat}@postgres:5432/${POSTGRES_DB:-chat}
+  REDIS_URL: redis://redis:6379
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: chat-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-chat}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-chat}
+      POSTGRES_DB: ${POSTGRES_DB:-chat}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-chat} -d ${POSTGRES_DB:-chat}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Pub/Sub için kalıcılık gerekmiyor: disk yazımı kapalı.
+  redis:
+    image: redis:7-alpine
+    container_name: chat-redis
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Tek seferlik şema göçü. Gateway bundan önce başlamaz.
+  migrate:
+    image: chat-gateway:${GIT_SHA:-dev}
+    container_name: chat-migrate
+    command: ["node", "/app/packages/db/dist/migrate.js"]
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-chat}:${POSTGRES_PASSWORD:-chat}@postgres:5432/${POSTGRES_DB:-chat}
+      MIGRATIONS_DIR: /app/packages/db/migrations
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Üç ayrı gateway: Redis Pub/Sub ile aynı odayı paylaşırlar.
+  # Nginx `least_conn` ile WS bağlantılarını dağıtır.
+  gateway1:
+    <<: *gateway-base
+    build:
+      context: ..
+      dockerfile: apps/gateway/Dockerfile
+      args:
+        GIT_SHA: ${GIT_SHA:-dev}
+    environment:
+      <<: *gateway-env
+      INSTANCE_ID: gw1
+    expose:
+      - "3001"
+
+  gateway2:
+    <<: *gateway-base
+    pull_policy: never
+    environment:
+      <<: *gateway-env
+      INSTANCE_ID: gw2
+    expose:
+      - "3001"
+
+  gateway3:
+    <<: *gateway-base
+    pull_policy: never
+    environment:
+      <<: *gateway-env
+      INSTANCE_ID: gw3
+    expose:
+      - "3001"
+
+  nginx:
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+      args:
+        GIT_SHA: ${GIT_SHA:-dev}
+    image: chat-web:${GIT_SHA:-dev}
+    container_name: chat-nginx
+    ports:
+      - "${CHAT_BIND_ADDR:-192.168.56.10}:8080:8080"
+    depends_on:
+      gateway1:
+        condition: service_healthy
+      gateway2:
+        condition: service_healthy
+      gateway3:
+        condition: service_healthy
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  postgres-data:
+    name: chat-postgres-data
