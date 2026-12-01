@@ -5,12 +5,19 @@ import { cn } from "@/lib/utils";
 
 type Props = {
   onSend: (body: string) => void;
+  onTyping?: () => void;
   disabled?: boolean;
   offline?: boolean;
   queued?: number;
 };
 
-export function Composer({ onSend, disabled, offline, queued = 0 }: Props) {
+export function Composer({
+  onSend,
+  onTyping,
+  disabled,
+  offline,
+  queued = 0,
+}: Props) {
   const [value, setValue] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -39,7 +46,10 @@ export function Composer({ onSend, disabled, offline, queued = 0 }: Props) {
             value={value}
             rows={1}
             maxLength={4000}
-            onChange={(event) => setValue(event.target.value)}
+            onChange={(event) => {
+              setValue(event.target.value);
+              if (event.target.value.trim()) onTyping?.();
+            }}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();

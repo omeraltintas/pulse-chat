@@ -52,10 +52,30 @@ type Props = {
   meId: string | null;
   hasMore: boolean;
   onLoadOlder: () => void;
+  reads: Record<string, number>;
+  isDm: boolean;
 };
 
-export function MessageList({ messages, meId, hasMore, onLoadOlder }: Props) {
+export function MessageList({
+  messages,
+  meId,
+  hasMore,
+  onLoadOlder,
+  reads,
+  isDm,
+}: Props) {
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  const lastOwnKey = [...messages]
+    .reverse()
+    .find((message) => message.sender.id === meId && !message.pending)?.key;
+
+  function readLabel(seq: number | undefined): string {
+    if (!seq) return "iletildi";
+    const count = Object.values(reads).filter((read) => read >= seq).length;
+    if (count === 0) return "iletildi";
+    return isDm ? "okundu" : `${count} kişi okundu`;
+  }
 
   useEffect(() => {
     const element = scrollRef.current;
@@ -175,7 +195,19 @@ export function MessageList({ messages, meId, hasMore, onLoadOlder }: Props) {
 
                   {mine ? (
                     <span className="mt-0.5 px-1 text-[10px] text-muted-foreground">
-                      {message.pending ? "gönderiliyor…" : timeOf(message.at)}
+                      {message.pending ? (
+                        "gönderiliyor…"
+                      ) : (
+                        <>
+                          {timeOf(message.at)}
+                          {message.key === lastOwnKey ? (
+                            <span className="text-muted-foreground/80">
+                              {" · "}
+                              {readLabel(message.seq)}
+                            </span>
+                          ) : null}
+                        </>
+                      )}
                     </span>
                   ) : null}
                 </div>

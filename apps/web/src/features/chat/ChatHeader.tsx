@@ -25,6 +25,7 @@ type Props = {
   status: ConnectionState;
   online: OnlineUser[];
   instanceId: string | null;
+  typing: string[];
   onOpenSidebar: () => void;
 };
 
@@ -33,6 +34,7 @@ export function ChatHeader({
   status,
   online,
   instanceId,
+  typing,
   onOpenSidebar,
 }: Props) {
   const isLobby = !conversation || conversation.kind === "lobby";
@@ -42,11 +44,20 @@ export function ChatHeader({
     ? online.some((user) => user.id === conversation.peer?.id)
     : false;
 
-  const subtitle = isLobby
-    ? `${online.length} kişi çevrimiçi`
-    : peerOnline
-      ? "çevrimiçi"
-      : "çevrimdışı · mesajlar kaydedilir";
+  const typingLabel =
+    typing.length > 0
+      ? `${typing.slice(0, 2).join(", ")}${
+          typing.length > 2 ? ` +${typing.length - 2}` : ""
+        } yazıyor…`
+      : null;
+
+  const subtitle =
+    typingLabel ??
+    (isLobby
+      ? `${online.length} kişi çevrimiçi`
+      : peerOnline
+        ? "çevrimiçi"
+        : "çevrimdışı · mesajlar kaydedilir");
 
   return (
     <header className="flex items-center gap-2 border-b border-border bg-card px-3 py-2.5 sm:gap-3 sm:px-5">
@@ -84,9 +95,11 @@ export function ChatHeader({
         <p
           className={cn(
             "truncate text-xs",
-            !isLobby && peerOnline
-              ? "text-emerald-600"
-              : "text-muted-foreground",
+            typingLabel
+              ? "text-primary"
+              : !isLobby && peerOnline
+                ? "text-emerald-600"
+                : "text-muted-foreground",
           )}
         >
           {subtitle}

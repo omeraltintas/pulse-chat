@@ -4,6 +4,7 @@ import { Sidebar } from "@/features/chat/Sidebar";
 import { ChatHeader } from "@/features/chat/ChatHeader";
 import { MessageList } from "@/features/chat/MessageList";
 import { Composer } from "@/features/chat/Composer";
+import { Toasts } from "@/features/chat/Toasts";
 
 export default function App() {
   const chat = useChat();
@@ -32,6 +33,7 @@ export default function App() {
             status={chat.status}
             online={chat.online}
             instanceId={chat.instanceId}
+            typing={chat.typingUsers}
             onOpenSidebar={() => setDrawerOpen(true)}
           />
 
@@ -46,10 +48,13 @@ export default function App() {
             meId={chat.me?.id ?? null}
             hasMore={chat.hasMore}
             onLoadOlder={() => void chat.loadOlder()}
+            reads={chat.reads}
+            isDm={chat.activeConversation?.kind === "dm"}
           />
 
           <Composer
             onSend={chat.send}
+            onTyping={chat.notifyTyping}
             disabled={!chat.activeId || !chat.me}
             offline={chat.status !== "online"}
             queued={chat.queued}
@@ -74,6 +79,15 @@ export default function App() {
           </div>
         </div>
       ) : null}
+
+      <Toasts
+        toasts={chat.toasts}
+        onOpen={(toast) => {
+          chat.selectConversation(toast.conversationId);
+          chat.dismissToast(toast.id);
+        }}
+        onDismiss={chat.dismissToast}
+      />
     </div>
   );
 }

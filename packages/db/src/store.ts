@@ -27,6 +27,8 @@ export type ConversationView = {
   lastReadSeq: number;
   unread: number;
   peer: { id: string; name: string } | null;
+  /** Kendim hariç diğer üyelerin son okundu seq'i. */
+  reads: { id: string; name: string; seq: number }[];
   lastMessage: { body: string; at: string; senderName: string } | null;
 };
 
@@ -158,8 +160,9 @@ export class Store {
       conversation_id: string;
       id: string;
       display_name: string;
+      last_read_seq: string;
     }>(
-      `select cm.conversation_id, u.id, u.display_name
+      `select cm.conversation_id, u.id, u.display_name, cm.last_read_seq
          from conversation_members cm
          join users u on u.id = cm.user_id
         where cm.conversation_id = any($1::uuid[])
@@ -173,6 +176,19 @@ export class Store {
     const peerByConversation = new Map(
       peers.rows.map((row) => [row.conversation_id, row]),
     );
+    const readsByConversation = new Map<
+      string,
+      { id: string; name: string; seq: number }[]
+    >();
+    for (const row of peers.rows) {
+      const list = readsByConversation.get(row.conversation_id) ?? [];
+      list.push({
+        id: row.id,
+        name: row.display_name,
+        seq: Number(row.last_read_seq),
+      });
+      readsByConversation.set(row.conversation_id, list);
+    }
 
     const views: ConversationView[] = rows.map((row) => {
       const last = lastByConversation.get(row.id);
@@ -186,6 +202,7 @@ export class Store {
         lastReadSeq: row.lastReadSeq,
         unread: Math.max(0, row.lastSeq - row.lastReadSeq),
         peer: peer ? { id: peer.id, name: peer.display_name } : null,
+        reads: readsByConversation.get(row.id) ?? [],
         lastMessage: last
           ? {
               body: last.body,

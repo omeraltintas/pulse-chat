@@ -2,7 +2,7 @@
 
 **Redis Pub/Sub ile ölçeklenen, Postgres kalıcılıklı gerçek zamanlı sohbet.**
 
-![version](https://img.shields.io/badge/version-0.3.0-blue)
+![version](https://img.shields.io/badge/version-0.4.0-blue)
 ![node](https://img.shields.io/badge/node-24-339933?logo=node.js&logoColor=white)
 ![pnpm](https://img.shields.io/badge/pnpm-12-F69220?logo=pnpm&logoColor=white)
 ![react](https://img.shields.io/badge/react-19-61DAFB?logo=react&logoColor=black)
@@ -25,6 +25,8 @@ tamamlama davranışını gerçek bir dağıtık sistem üzerinde göstermek.
 - **Postgres geçmişi**: konuşma başına atomik `seq`, sayfalama, okunmamış sayacı.
 - **Dayanıklılık**: `after_seq` ile resume, `client_msg_id` ile dedupe,
   `localStorage` outbox (çevrimdışı kuyruk), üstel geri çekilme.
+- **Etkileşim**: canlı "yazıyor…" göstergesi, okundu bilgisi, aktif olmayan
+  konuşmalar için toast bildirimi ve sekme başlığında okunmamış sayacı.
 - **Açık tema arayüzü**: iki panelli masaüstü düzeni, mobilde çekmece.
 
 ## Mimari
@@ -159,6 +161,25 @@ Ayrıntı: [ADR-002](docs/adr/0002-redis-fanout.md).
 
 Ayrıntı: [ADR-003](docs/adr/0003-resume-dedupe-outbox.md)
 
+## Etkileşim (M4)
+
+- **Yazıyor**: istemci `typing` frame'ini 1.5 sn'de bir yollar; alıcı 3 sn
+  boyunca başlıkta "… yazıyor" görür, kendi frame'ini filtreler.
+- **Okundu**: her konuşma özeti `reads` (kullanıcı → okunan `seq`) taşır.
+  En son gönderilen mesajın altında DM'de `okundu`, lobby'de `N kişi okundu`
+  görünür; kimse okumadıysa `iletildi`.
+- **Bildirim**: aktif olmayan bir konuşmaya mesaj gelince toast çıkar
+  (5 sn sonra kendiliğinden kapanır), tıklayınca konuşma açılır. Sekme
+  başlığı `(N) Pulse` olarak okunmamış sayısını gösterir.
+
+| Kontrol | Sonuç |
+|---|---|
+| A yazarken B'nin başlığı | "A yazıyor…" göründü |
+| Lobby'ye yazılan mesaj | `1 kişi okundu` etiketi |
+| DM'de karşı taraf okuyunca | `okundu` etiketi |
+| Aktif olmayan DM mesajı | toast + `(1) Pulse` başlığı |
+| Toast'a tıklama | DM açıldı, sayaç sıfırlandı |
+
 ## Protokol (v1)
 
 Tek bir `v` alanıyla sürümlenen, zod ile doğrulanan JSON frame'leri.
@@ -169,12 +190,14 @@ Tek kaynak: [`packages/protocol`](packages/protocol/src/index.ts).
 | C→S | `hello` | `device_id` + `name`; `ready` ile yanıtlanır |
 | C→S | `chat` | `conversation_id`, `client_msg_id`, `body` |
 | C→S | `read` | Konuşmadaki okunan `seq` |
+| C→S | `typing` | Konuşmada yazıyor göstergesi |
 | C→S | `ping` | Uygulama seviyesi canlılık |
 | S→C | `ready` | Kullanıcı, konuşmalar, presence, `instance_id` |
 | S→C | `msg` | Kalıcı mesaj (id, seq, gönderen, zaman) |
 | S→C | `presence` | Birleşik çevrimiçi liste |
 | S→C | `conversation` | Yeni/güncel DM özeti |
 | S→C | `read` | Okundu bilgisi yayını |
+| S→C | `typing` | Yazıyor yayını (gönderen dahil, istemci filtreler) |
 | S→C | `error` / `reconnect` | Hata kodu / yeniden bağlanma ipucu |
 
 ## Proje yapısı
@@ -212,7 +235,8 @@ scripts/              deploy, log, smoke, doğrulama, temizlik
 - [x] **M1** kalıcılık: Postgres, migration, konuşma/DM modeli, hafif kimlik
 - [x] **M2** ölçek: 3 gateway, Redis Pub/Sub fanout, birleşik presence
 - [x] **M3** dayanıklılık: resume, dedupe, çevrimdışı kuyruk
-- [ ] **M4** etkileşim: typing, okundu bilgisi, bildirimler
+- [x] **M4** etkileşim: typing, okundu bilgisi, bildirimler
+
 - [ ] **M5** gözlemlenebilirlik: Prometheus/Grafana
 - [ ] **M6** CI/CD: GitHub Actions + SSH deploy
 - [ ] **M7** kaos: instance/Redis düşürme, yeniden bağlanma

@@ -22,6 +22,16 @@ export type ChatMessage = {
   pending?: boolean;
 };
 
+export type ChatToast = {
+  id: string;
+  conversationId: string;
+  title: string;
+  senderName: string;
+  body: string;
+};
+
+type TypingEntry = { name: string; until: number };
+
 const NICK_KEY = "chat.nick";
 const OUTBOX_KEY = "chat.outbox";
 const MAX_RESUME_PAGES = 10;
@@ -144,6 +154,11 @@ export function useChat() {
   const [nick, setNickState] = useState(readNick);
   const [error, setError] = useState<string | null>(null);
   const [queued, setQueued] = useState(() => loadOutbox().length);
+  const [reads, setReads] = useState<Record<string, Record<string, number>>>({});
+  const [typing, setTyping] = useState<
+    Record<string, Record<string, TypingEntry>>
+  >({});
+  const [toasts, setToasts] = useState<ChatToast[]>([]);
 
   const socketRef = useRef<ChatSocket | null>(null);
   const nickRef = useRef(nick);
@@ -152,6 +167,12 @@ export function useChat() {
   const loadedRef = useRef<Record<string, boolean>>({});
   const messagesRef = useRef<Record<string, ChatMessage[]>>({});
   const outboxRef = useRef<OutboxItem[]>(loadOutbox());
+  const meRef = useRef<Peer | null>(null);
+  const lastTypingRef = useRef<{ conversationId: string; at: number }>({
+    conversationId: "",
+    at: 0,
+  });
+  const typingStopTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     nickRef.current = nick;
@@ -168,6 +189,10 @@ export function useChat() {
   useEffect(() => {
     messagesRef.current = messagesByConv;
   }, [messagesByConv]);
+
+  useEffect(() => {
+    meRef.current = me;
+  }, [me]);
 
   const updateOutbox = useCallback((items: OutboxItem[]) => {
     outboxRef.current = items;
@@ -238,6 +263,70 @@ export function useChat() {
     });
   }, []);
 
+  const sendTypingState = useCallback((isTyping: boolean) => {
+    const conversationId = activeRef.current;
+    if (!conversationId) return;
+    socketRef.current?.send({
+      v: 1,
+      t: "typing",
+      conversation_id: conversationId,
+      typing: isTyping,
+    });
+  }, []);
+
+  /** Yazma olayını en fazla 1.5 sn'de bir gönder; 3 sn sessizlikte "dur" yayınla. */
+  const notifyTyping = useCallback(() => {
+    const conversationId = activeRef.current;
+    if (!conversationId) return;
+
+    const now = Date.now();
+    if (
+      lastTypingRef.current.conversationId === conversationId &&
+      now - lastTypingRef.current.at < 1500
+    ) {
+      return;
+    }
+
+    lastTypingRef.current = { conversationId, at: now };
+    sendTypingState(true);
+
+    if (typingStopTimerRef.current !== null) {
+      window.clearTimeout(typingStopTimerRef.current);
+    }
+    typingStopTimerRef.current = window.setTimeout(() => {
+      typingStopTimerRef.current = null;
+      sendTypingState(false);
+    }, 3000);
+  }, [sendTypingState]);
+
+  // Süresi dolan "yazıyor…" kayıtlarını temizle.
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setTyping((previous) => {
+        const now = Date.now();
+        let changed = false;
+        const next: typeof previous = {};
+
+        for (const [conversationId, entries] of Object.entries(previous)) {
+          const kept: Record<string, TypingEntry> = {};
+          for (const [userId, entry] of Object.entries(entries)) {
+            if (entry.until > now) kept[userId] = entry;
+            else changed = true;
+          }
+          if (Object.keys(kept).length > 0) next[conversationId] = kept;
+        }
+
+        return changed ? next : previous;
+      });
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((previous) => previous.filter((toast) => toast.id !== id));
+  }, []);
+
   const ensureHistory = useCallback(
     async (conversationId: string) => {
       if (loadedRef.current[conversationId]) return;
@@ -289,6 +378,16 @@ export function useChat() {
             setInstanceId(frame.instance_id);
             setConversations(frame.conversations);
             setOnline(frame.online);
+            setReads(
+              Object.fromEntries(
+                frame.conversations.map((conversation) => [
+                  conversation.id,
+                  Object.fromEntries(
+                    conversation.reads.map((read) => [read.id, read.seq]),
+                  ),
+                ]),
+              ),
+            );
 
             const preferred =
               frame.conversations.find((item) => item.kind === "lobby") ??
@@ -404,15 +503,87 @@ export function useChat() {
                 ...previous,
                 [conversationId]: (previous[conversationId] ?? 0) + 1,
               }));
+
+              const conversation = conversationsRef.current.find(
+                (item) => item.id === conversationId,
+              );
+              const title =
+                conversation?.kind === "lobby"
+                  ? "# lobby"
+                  : conversation?.peer?.name ??
+                    conversation?.title ??
+                    "Yeni mesaj";
+
+              setToasts((previous) =>
+                [
+                  ...previous,
+                  {
+                    id: uuid(),
+                    conversationId,
+                    title,
+                    senderName: frame.sender.name,
+                    body: frame.body,
+                  },
+                ].slice(-3),
+              );
             }
             break;
           }
 
-          case "conversation":
+          case "read": {
+            if (frame.user_id === meRef.current?.id) break;
+            setReads((previous) => {
+              const current = previous[frame.conversation_id] ?? {};
+              if ((current[frame.user_id] ?? 0) >= frame.seq) return previous;
+              return {
+                ...previous,
+                [frame.conversation_id]: {
+                  ...current,
+                  [frame.user_id]: frame.seq,
+                },
+              };
+            });
+            break;
+          }
+
+          case "typing": {
+            if (frame.user.id === meRef.current?.id) break;
+            setTyping((previous) => {
+              const current = { ...(previous[frame.conversation_id] ?? {}) };
+              if (frame.typing) {
+                current[frame.user.id] = {
+                  name: frame.user.name,
+                  until: Date.now() + 5000,
+                };
+              } else if (current[frame.user.id]) {
+                delete current[frame.user.id];
+              } else {
+                return previous;
+              }
+
+              const next = { ...previous };
+              if (Object.keys(current).length > 0) {
+                next[frame.conversation_id] = current;
+              } else {
+                delete next[frame.conversation_id];
+              }
+              return next;
+            });
+            break;
+          }
+
+          case "conversation": {
             setConversations((previous) =>
               upsertConversation(previous, frame.conversation),
             );
+            setReads((previous) => ({
+              ...previous,
+              [frame.conversation.id]: Object.fromEntries(
+                frame.conversation.reads.map((read) => [read.id, read.seq]),
+              ),
+            }));
             break;
+          }
 
           case "reconnect":
             setStatus("reconnecting");
@@ -498,8 +669,14 @@ export function useChat() {
         client_msg_id: clientId,
         body: text,
       });
+
+      if (typingStopTimerRef.current !== null) {
+        window.clearTimeout(typingStopTimerRef.current);
+        typingStopTimerRef.current = null;
+      }
+      sendTypingState(false);
     },
-    [me, updateOutbox],
+    [me, updateOutbox, sendTypingState],
   );
 
   const startDm = useCallback(
@@ -550,6 +727,21 @@ export function useChat() {
   const activeConversation =
     conversations.find((conversation) => conversation.id === activeId) ?? null;
 
+  const typingUsers = activeId
+    ? Object.values(typing[activeId] ?? {})
+        .filter((entry) => entry.until > Date.now())
+        .map((entry) => entry.name)
+    : [];
+
+  const totalUnread = Object.values(unread).reduce(
+    (sum, count) => sum + count,
+    0,
+  );
+
+  useEffect(() => {
+    document.title = totalUnread > 0 ? `(${totalUnread}) Pulse` : "Pulse";
+  }, [totalUnread]);
+
   return {
     status,
     me,
@@ -569,5 +761,10 @@ export function useChat() {
     startDm,
     loadOlder,
     error,
+    reads: activeId ? (reads[activeId] ?? {}) : {},
+    typingUsers,
+    notifyTyping,
+    toasts,
+    dismissToast,
   };
 }

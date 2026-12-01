@@ -2,6 +2,21 @@
 
 Bu proje [Semantic Versioning](https://semver.org/lang/tr/) kullanır.
 
+## [0.4.0] — 2026-12-01
+
+### Eklendi
+
+- **M4 — Etkileşim**: `typing` frame'i (istemci 1.5 sn throttle, alıcıda 3 sn
+  TTL), başlıkta "… yazıyor" göstergesi.
+- Konuşma özetlerine `reads` (kullanıcı → okunan `seq`) eklendi; mesaj
+  balonlarında `okundu` / `N kişi okundu` / `iletildi` etiketi.
+- Aktif olmayan konuşmalar için toast bildirimleri (5 sn otomatik kapanma,
+  tıklayınca konuşmayı açma) ve sekme başlığında okunmamış sayacı.
+
+### Notlar
+
+- Bildirimler yalnızca sekme açıkken çalışır; Web Push / e-posta yoktur.
+
 ## [0.3.0] — 2026-11-30
 
 ### Eklendi

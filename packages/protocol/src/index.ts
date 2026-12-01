@@ -31,6 +31,12 @@ export const clientFrameSchema = z.discriminatedUnion("t", [
   }),
   z.object({
     ...base,
+    t: z.literal("typing"),
+    conversation_id: z.uuid(),
+    typing: z.boolean(),
+  }),
+  z.object({
+    ...base,
     t: z.literal("ping"),
   }),
 ]);
@@ -46,6 +52,9 @@ export type Peer = { id: string; name: string };
 
 export type OnlineUser = { id: string; name: string };
 
+/** Bir üyenin okundu işareti: bu kullanıcı `seq`'e kadar okudu. */
+export type ReadState = Peer & { seq: number };
+
 export type ConversationSummary = {
   id: string;
   kind: ConversationKind;
@@ -53,6 +62,8 @@ export type ConversationSummary = {
   lastSeq: number;
   unread: number;
   peer: Peer | null;
+  /** Diğer üyelerin son okundu seq'i (kendim hariç). */
+  reads: ReadState[];
   lastMessage: { body: string; at: string; senderName: string } | null;
 };
 
@@ -96,6 +107,14 @@ export type ServerFrame =
       conversation_id: string;
       user_id: string;
       seq: number;
+    }
+  | {
+      v: typeof PROTOCOL_VERSION;
+      t: "typing";
+      conversation_id: string;
+      user: Peer;
+      typing: boolean;
+      at: string;
     }
   | { v: typeof PROTOCOL_VERSION; t: "pong"; at: number }
   | { v: typeof PROTOCOL_VERSION; t: "error"; code: string; message: string }

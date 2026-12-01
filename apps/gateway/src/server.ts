@@ -132,6 +132,7 @@ function toSummary(view: ConversationView): ConversationSummary {
     lastSeq: view.lastSeq,
     unread: view.unread,
     peer: view.peer,
+    reads: view.reads,
     lastMessage: view.lastMessage,
   };
 }
@@ -531,6 +532,20 @@ async function handleMessage(client: Client, raw: string): Promise<void> {
       conversation_id: frame.conversation_id,
       user_id: client.user.id,
       seq: frame.seq,
+    });
+    return;
+  }
+
+  if (frame.t === "typing") {
+    if (!client.rooms.has(frame.conversation_id)) return;
+
+    await publish(`chat:conv:${frame.conversation_id}`, {
+      v: PROTOCOL_VERSION,
+      t: "typing",
+      conversation_id: frame.conversation_id,
+      user: { id: client.user.id, name: client.user.name },
+      typing: frame.typing,
+      at: new Date().toISOString(),
     });
   }
 }
